@@ -1,0 +1,6 @@
+# Raw DART downloads are reproducible with data-raw/pull_dart.R
+data-raw/dart/
+.Rproj.user/
+.Rhistory
+.RData
+*.Rcheck/
