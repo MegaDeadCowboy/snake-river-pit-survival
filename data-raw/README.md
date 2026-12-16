@@ -54,3 +54,27 @@ Bonneville (B2J, BCC and others); TWX = estuary towed trawl, rkm 75.
   group has several PIT-tag release files DART reports the arithmetic mean of
   their estimates.
 - **Pulled:** 15 Dec 2026.
+
+## 3. Daily transport counts: `dart/transport_daily_<first>_<last>.csv`
+
+- **Query:** DART Transportation, Graphics & Text,
+  https://www.cbr.washington.edu/dart/query/transport_graph_text
+  (data courtesy of the Fish Passage Center)
+- **Endpoint:** `https://www.cbr.washington.edu/dart/cs/php/rpt/mg.php`
+- **Script:** the last block of `data-raw/pull_dart.R`
+- **Pulled:** 16 Dec 2026
+
+| Parameter | Value |
+|---|---|
+| `mgconfig` | `transport` |
+| `outputFormat` | `csvSingle` (one value per row) |
+| `year[]` | each year |
+| `loc[]` | `LWG`, `LGS`, `LMN`, `MCN` (McNary stopped transporting after 2012) |
+| `data[]` | `Transported`, `Bypassed` |
+| `ftype[]` | `Chin1` (yearling Chinook) |
+| `startdate`, `enddate` | `1/1`, `12/31` |
+
+Columns: year, mm-dd, location, parameter, unit, datatype, value (fish/day,
+`NA` where there's no count). The file starts with a blank line.
+In 2018 and 2019 the main season started on 24 April at all three Snake
+River dams, with a few earlier trips from Lower Granite.

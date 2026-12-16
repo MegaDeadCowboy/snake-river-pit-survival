@@ -27,12 +27,18 @@ default_sites <- c("LWG", "LGS", "LMN", "MCN", "JDA", "BON", "TWX")
 #'   first one is treated as the release.
 #' @param stage Keep only detections DART classed as this life stage.
 #'   Default "J" (juvenile), so adults returning years later are ignored.
+#' @param tdays Optional output of transport_days(). When given:
+#'   * the release group keeps only fish detected at the first site on a day
+#'     with no transport there (those fish were all returned to the river);
+#'   * a fish detected at a later site on a transport day there is marked as
+#'     removed at that occasion (column `removed`), and fit_cjs() censors it.
 #' @return A data frame with one row per fish: `ch` (the capture history
 #'   string, the column name marked expects), `tag_id`, `release_date` (date
-#'   first detected at the first site), `length_mm`, `release_site` and
-#'   `sp_rrt`.
+#'   first detected at the first site), `length_mm`, `release_site`,
+#'   `sp_rrt`, and `removed` (occasion number at which the fish may have been
+#'   transported, 0 if never).
 #' @export
-build_ch <- function(obs, sites = default_sites, stage = "J") {
+build_ch <- function(obs, sites = default_sites, stage = "J", tdays = NULL) {
   # Keep juvenile detections at the sites we model. %in% is R's "isin".
   # The .data$ prefix says "this name is a column", which keeps R CMD check
   # quiet and avoids clashing with the function arguments of the same names.
@@ -42,9 +48,43 @@ build_ch <- function(obs, sites = default_sites, stage = "J") {
   # site, but de-duplicating protects against overlapping exports.
   obs <- dplyr::distinct(obs, .data$tag_id, .data$project, .keep_all = TRUE)
 
-  # Release group: fish seen at the first site.
-  released <- dplyr::filter(obs, .data$project == sites[1])
+  # Flag detections made on a transport day at that dam. A left join keeps
+  # every detection; matched rows get on_tday = TRUE, the rest NA -> FALSE.
+  obs$det_date <- as.Date(obs$obs_time)
+  if (!is.null(tdays)) {
+    flags <- dplyr::mutate(tdays, on_tday = TRUE)
+    obs <- dplyr::left_join(obs, flags,
+                            by = c("project" = "project", "det_date" = "date"))
+    obs$on_tday <- !is.na(obs$on_tday)
+  } else {
+    obs$on_tday <- FALSE
+  }
+
+  # Release group: fish seen at the first site, on a day when nothing was
+  # transported there (otherwise the fish may have gone straight on a barge).
+  released <- dplyr::filter(obs, .data$project == sites[1], !.data$on_tday)
   obs <- dplyr::filter(obs, .data$tag_id %in% released$tag_id)
+
+  # Occasion at which each fish was possibly removed: the first downstream
+  # site where it was detected on a transport day. match() gives the
+  # position of the site in `sites` (1-based), which is the occasion number.
+  # (Sorting and keeping the first row per fish is min() without the
+  # warning min() gives on an empty table when nothing was transported.)
+  removed <- obs |>
+    dplyr::filter(.data$on_tday, .data$project != sites[1]) |>
+    dplyr::mutate(removed = match(.data$project, sites)) |>
+    dplyr::arrange(.data$tag_id, .data$removed) |>
+    dplyr::distinct(.data$tag_id, .keep_all = TRUE) |>
+    dplyr::select("tag_id", "removed")
+
+  # A removed fish's later detections can't happen in the river; if any
+  # show up (e.g. the estuary trawl catching a barged fish), drop them so the
+  # history ends at the removal.
+  obs <- obs |>
+    dplyr::left_join(removed, by = "tag_id") |>
+    dplyr::filter(is.na(.data$removed) |
+                    match(.data$project, sites) <= .data$removed) |>
+    dplyr::select(-"removed")
 
   # Pivot to wide: one row per fish, one column per site, 1 if detected.
   # This is pandas' pivot_table(..., aggfunc="size") followed by fillna(0).
@@ -78,6 +118,8 @@ build_ch <- function(obs, sites = default_sites, stage = "J") {
     data.frame(tag_id = wide$tag_id, ch = ch, stringsAsFactors = FALSE),
     info, by = "tag_id"
   )
+  out <- dplyr::left_join(out, removed, by = "tag_id")
+  out$removed[is.na(out$removed)] <- 0L
   # marked wants a plain data.frame with a character `ch` column.
   as.data.frame(out)
 }

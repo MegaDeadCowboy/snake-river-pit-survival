@@ -43,3 +43,28 @@ for (yr in years) for (rt in rears) for (pj in projects) {
   utils::download.file(url, dest, quiet = TRUE, mode = "wb")
   Sys.sleep(2)  # be polite to DART's server
 }
+
+# ---------------------------------------------------------------------------
+# Daily transport counts (fish transported and bypassed per day) at the
+# collector dams, for yearling Chinook. Used by transport_days().
+# Query page: https://www.cbr.washington.edu/dart/query/transport_graph_text
+tr_dest <- file.path(out_dir, sprintf("transport_daily_%d_%d.csv",
+                                      min(years), max(years)))
+if (!file.exists(tr_dest)) {
+  tr_query <- c(
+    list(mgconfig = "transport", outputFormat = "csvSingle"),
+    stats::setNames(as.list(years), rep("year[]", length(years))),
+    list("loc[]" = "LWG", "loc[]" = "LGS", "loc[]" = "LMN", "loc[]" = "MCN",
+         "data[]" = "Transported", "data[]" = "Bypassed",
+         "ftype[]" = "Chin1", startdate = "1/1", enddate = "12/31",
+         sumAttribute = "none", consolidate = 1, zeros = 1)
+  )
+  tr_url <- paste0(
+    "https://www.cbr.washington.edu/dart/cs/php/rpt/mg.php?",
+    paste(utils::URLencode(names(tr_query), reserved = TRUE),
+          utils::URLencode(as.character(tr_query), reserved = TRUE),
+          sep = "=", collapse = "&")
+  )
+  message("Downloading ", basename(tr_dest))
+  utils::download.file(tr_url, tr_dest, quiet = TRUE, mode = "wb")
+}

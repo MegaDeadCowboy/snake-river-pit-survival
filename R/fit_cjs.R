@@ -35,21 +35,48 @@ fit_cjs <- function(ch, sites, phi = ~time, p = ~time, groups = NULL) {
   # columns (dates, tag ids) as covariates.
   dat <- ch[, c("ch", groups), drop = FALSE]
 
-  proc <- marked::process.data(dat, model = "CJS", groups = groups)
+  # Censoring possibly-transported fish ("loss on capture"). marked's design
+  # data has one row per fish per occasion, so we can fix that fish's
+  # detection probability to 0 for every occasion after its removal. Its
+  # history then contributes "survived and was seen up to occasion k" and
+  # nothing after, which is exactly the likelihood for a removed fish.
+  # (Fixing Phi to 0 instead crashes marked 1.2.8.)
+  # This needs one design row per fish, so capture histories can't be
+  # collapsed (accumulate = FALSE): slower, but fine for ~10k fish.
+  removed <- if ("removed" %in% names(ch)) ch$removed else rep(0L, nrow(ch))
+  censor <- any(removed > 0)
+  accumulate <- !censor
+
+  proc <- marked::process.data(dat, model = "CJS", groups = groups,
+                               accumulate = accumulate)
   ddl <- marked::make.design.data(proc)
 
+  if (censor) {
+    # ddl$p$id is the row number of the fish in `dat`; occ is the occasion.
+    k <- removed[ddl$p$id]
+    ddl$p$fix <- ifelse(k > 0 & ddl$p$occ > k, 0, NA)
+  }
+
   # hessian = TRUE asks marked to compute the variance-covariance matrix,
-  # which is where the standard errors come from.
+  # which is where the standard errors come from. BFGS converges more
+  # reliably here than marked's default optimiser.
   fit <- marked::crm(
     proc, ddl,
     model.parameters = list(Phi = list(formula = phi), p = list(formula = p)),
-    hessian = TRUE, accumulate = TRUE
+    hessian = TRUE, accumulate = accumulate, method = "BFGS"
   )
 
   # Real-scale (probability) estimates with SEs and 95% CIs.
   reals <- stats::predict(fit, ddl = ddl, se = TRUE)
 
   tidy_part <- function(df, param) {
+    # With censoring, predict() also returns the p = 0 values we fixed for
+    # removed fish, as extra rows for the same occasion. They are not
+    # estimates, so drop them: keep rows that aren't an exact fixed 0.
+    if (censor) {
+      fixed_zero <- df$estimate == 0 & df$se == 0
+      df <- df[!fixed_zero, ]
+    }
     # marked numbers occasions with `time`. For Phi, time t is the reach from
     # site t to site t+1; for p, time t is detection at site t (t >= 2).
     t <- as.integer(as.character(df$time))
